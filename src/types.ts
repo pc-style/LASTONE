@@ -24,7 +24,7 @@ export interface ModelConfig {
 }
 
 export interface TelegramConfig {
-  enabled: true
+  enabled: boolean
   botToken: string
   botName: string
   userId: string

@@ -212,81 +212,134 @@ export async function promptModels(
   p.log.info(pc.bold("AI Model Providers"))
   p.log.message(
     pc.dim(
-      "At least one API key is required. Anthropic recommended for best results.",
+      "Select which AI providers you want to configure. You can always add more later.",
     ),
   )
 
-  const result = await p.group(
-    {
-      anthropicKey: () =>
-        p.password({
-          message: "Anthropic API key:",
-          mask: "*",
-          validate: (v) => undefined, // optional
-        }),
-      openaiKey: () =>
-        p.password({
-          message: "OpenAI API key (optional, for fallback):",
-          mask: "*",
-        }),
-      openrouterKey: () =>
-        p.password({
-          message: "OpenRouter API key (optional, free models):",
-          mask: "*",
-        }),
-      googleKey: () =>
-        p.password({
-          message: "Google AI API key (optional, Gemini):",
-          mask: "*",
-        }),
-      primary: ({ results }) => {
-        const available = MODELS.filter((m) => {
-          if (m.value.startsWith("anthropic/") && results.anthropicKey)
-            return true
-          if (m.value.startsWith("openai/") && results.openaiKey) return true
-          if (m.value.startsWith("openrouter/") && results.openrouterKey)
-            return true
-          if (m.value.startsWith("google/") && results.googleKey) return true
-          return false
-        })
-
-        if (available.length === 0) {
-          p.log.warn(
-            "No API keys provided. Using Anthropic as placeholder - add key later.",
-          )
-          return Promise.resolve("anthropic/claude-sonnet-4-5")
-        }
-
-        return p.select({
-          message: "Primary model:",
-          options: available,
-          initialValue: defaults?.primary,
-        })
+  const providers = await p.multiselect({
+    message: "Which AI providers do you want to use?",
+    required: false,
+    options: [
+      {
+        value: "anthropic",
+        label: "Anthropic (Claude)",
+        hint: "Best for reasoning & coding",
       },
-      fallbacks: ({ results }) =>
-        p.multiselect({
-          message: "Fallback models (selected if primary fails):",
-          required: false,
-          options: MODELS.filter((m) => m.value !== results.primary).map(
-            (m) => ({
-              value: m.value,
-              label: m.label,
-              hint: m.hint,
-            }),
-          ),
-        }),
-    },
-    {
-      onCancel: () => {
-        p.cancel("Setup cancelled.")
-        process.exit(0)
+      {
+        value: "openai",
+        label: "OpenAI (GPT)",
+        hint: "Fast, good multimodal",
       },
-    },
-  )
+      {
+        value: "openrouter",
+        label: "OpenRouter",
+        hint: "Access to many models, free tier",
+      },
+      {
+        value: "google",
+        label: "Google (Gemini)",
+        hint: "Good value, fast",
+      },
+    ],
+  })
+
+  if (p.isCancel(providers) || providers.length === 0) {
+    p.log.warn("No providers selected. Using placeholder - add API key later.")
+    return {
+      primary: "anthropic/claude-sonnet-4-5",
+      fallbacks: [],
+      anthropicKey: "",
+      openaiKey: "",
+      openrouterKey: "",
+      googleKey: "",
+    }
+  }
+
+  const selected = providers as string[]
+  const result: Partial<ModelConfig> = {}
+
+  if (selected.includes("anthropic")) {
+    const key = await p.password({
+      message: "Anthropic API key:",
+      mask: "*",
+    })
+    result.anthropicKey = p.isCancel(key) ? "" : key
+  }
+
+  if (selected.includes("openai")) {
+    const key = await p.password({
+      message: "OpenAI API key:",
+      mask: "*",
+    })
+    result.openaiKey = p.isCancel(key) ? "" : key
+  }
+
+  if (selected.includes("openrouter")) {
+    const key = await p.password({
+      message: "OpenRouter API key:",
+      mask: "*",
+    })
+    result.openrouterKey = p.isCancel(key) ? "" : key
+  }
+
+  if (selected.includes("google")) {
+    const key = await p.password({
+      message: "Google AI API key:",
+      mask: "*",
+    })
+    result.googleKey = p.isCancel(key) ? "" : key
+  }
+
+  const available = MODELS.filter((m) => {
+    if (m.value.startsWith("anthropic/") && result.anthropicKey) return true
+    if (m.value.startsWith("openai/") && result.openaiKey) return true
+    if (m.value.startsWith("openrouter/") && result.openrouterKey) return true
+    if (m.value.startsWith("google/") && result.googleKey) return true
+    return false
+  })
+
+  if (available.length === 0) {
+    p.log.warn("No valid API keys. Using placeholder - add key later.")
+    return {
+      primary: "anthropic/claude-sonnet-4-5",
+      fallbacks: [],
+      anthropicKey: result.anthropicKey ?? "",
+      openaiKey: result.openaiKey ?? "",
+      openrouterKey: result.openrouterKey ?? "",
+      googleKey: result.googleKey ?? "",
+    }
+  }
+
+  const primary = await p.select({
+    message: "Primary model:",
+    options: available,
+    initialValue: defaults?.primary,
+  })
+
+  if (p.isCancel(primary)) {
+    return {
+      primary: available[0]?.value ?? "anthropic/claude-sonnet-4-5",
+      fallbacks: [],
+      anthropicKey: result.anthropicKey ?? "",
+      openaiKey: result.openaiKey ?? "",
+      openrouterKey: result.openrouterKey ?? "",
+      googleKey: result.googleKey ?? "",
+    }
+  }
+
+  const fallbacks = await p.multiselect({
+    message: "Fallback models (if primary fails):",
+    required: false,
+    options: MODELS.filter((m) => m.value !== primary).map((m) => ({
+      value: m.value,
+      label: m.label,
+      hint: m.hint,
+    })),
+  })
 
   return {
-    primary: result.primary as string,
-    fallbacks: result.fallbacks as string[],
+    primary: primary as string,
+    fallbacks: p.isCancel(fallbacks) ? [] : (fallbacks as string[]),
     anthropicKey: result.anthropicKey ?? "",
     openaiKey: result.openaiKey ?? "",
     openrouterKey: result.openrouterKey ?? "",
@@ -300,6 +353,27 @@ export async function promptModels(
 export async function promptTelegram(
   defaults?: Partial<TelegramConfig>,
 ): Promise<TelegramConfig> {
+  const enableTelegram = await p.confirm({
+    message: "Enable Telegram integration?",
+    initialValue: defaults?.enabled ?? true,
+  })
+
+  if (p.isCancel(enableTelegram) || !enableTelegram) {
+    return {
+      enabled: false,
+      botToken: "",
+      botName: "",
+      userId: "",
+      dmPolicy: "pairing",
+      groupsEnabled: false,
+      groupPolicy: "disabled",
+      webhookMode: false,
+      webhookUrl: "",
+      streamMode: "partial",
+      customCommands: [],
+    }
+  }
+
   p.log.info(pc.bold("Telegram Configuration"))
   p.log.message(
     pc.dim(
