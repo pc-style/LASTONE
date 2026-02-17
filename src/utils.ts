@@ -110,9 +110,9 @@ export const MODELS = [
     hint: "latest OpenAI, strong at code",
   },
   {
-    value: "openai/gpt-4o",
-    label: "GPT 4o",
-    hint: "multimodal, fast, cheaper",
+    value: "openai/gpt-4o-mini",
+    label: "GPT 4o mini",
+    hint: "cheap + fast fallback",
   },
   {
     value: "openrouter/meta-llama/llama-3.3-70b-instruct:free",
@@ -120,9 +120,14 @@ export const MODELS = [
     hint: "free tier, good for light tasks",
   },
   {
-    value: "google/gemini-2.5-pro",
-    label: "Gemini 2.5 Pro",
-    hint: "Google, 1M context window",
+    value: "google/gemini-3-pro-preview",
+    label: "Gemini 3 Pro (preview)",
+    hint: "Google, strong general model",
+  },
+  {
+    value: "google/gemini-3-flash-preview",
+    label: "Gemini 3 Flash (preview)",
+    hint: "Google, fast + cheap",
   },
 ]
 

@@ -46,7 +46,7 @@ export async function selectPreset(): Promise<string> {
     process.exit(0)
   }
 
-  return preset
+  return preset as string
 }
 
 // -----------------------------------------------------------------------
@@ -57,7 +57,11 @@ export async function promptIdentity(
 ): Promise<Identity> {
   p.log.info(pc.bold("Agent Identity"))
 
-  const result = await p.group(
+  const result = await p.group<{
+    name: string | symbol
+    emoji: string | symbol
+    personality: string | symbol
+  }>(
     {
       name: () =>
         p.text({
@@ -81,15 +85,6 @@ export async function promptIdentity(
             hint: pr.hint,
           })),
         }),
-      customTheme: ({ results }) => {
-        if (results.personality === "custom") {
-          return p.text({
-            message: "Describe the personality in one sentence:",
-            placeholder: "a witty, no-nonsense AI that speaks in haiku",
-          })
-        }
-        return Promise.resolve(undefined)
-      },
     },
     {
       onCancel: () => {
@@ -102,10 +97,18 @@ export async function promptIdentity(
   const preset = PERSONALITY_PRESETS.find(
     (pr) => pr.value === result.personality,
   )
-  const theme =
-    result.personality === "custom"
-      ? (result.customTheme ?? "helpful assistant")
-      : (preset?.theme ?? "helpful assistant")
+  let theme: string = preset?.theme ?? "helpful assistant"
+  if (result.personality === "custom") {
+    const customTheme = await p.text({
+      message: "Describe the personality in one sentence:",
+      placeholder: "a witty, no-nonsense AI that speaks in haiku",
+    })
+    if (p.isCancel(customTheme)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    theme = (customTheme ?? "").trim() || "helpful assistant"
+  }
 
   return {
     name: result.name as string,
@@ -119,6 +122,28 @@ export async function promptIdentity(
 // -----------------------------------------------------------------------
 export async function promptOwner(defaults?: Partial<Owner>): Promise<Owner> {
   p.log.info(pc.bold("About You"))
+
+  const tz = await p.select({
+    message: "Your timezone:",
+    options: [...TIMEZONES, { value: "__custom", label: "Other (type manually)" }],
+    initialValue: defaults?.timezone ?? "Europe/Warsaw",
+  })
+  if (p.isCancel(tz)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+  let timezone: string = tz as string
+  if (tz === "__custom") {
+    const customTz = await p.text({
+      message: "Timezone (e.g., Asia/Kolkata):",
+      placeholder: "America/New_York",
+    })
+    if (p.isCancel(customTz)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    timezone = (customTz ?? "").trim() || "UTC"
+  }
 
   const result = await p.group(
     {
@@ -135,24 +160,6 @@ export async function promptOwner(defaults?: Partial<Owner>): Promise<Owner> {
           placeholder: "you@example.com",
           initialValue: defaults?.email ?? "",
         }),
-      timezone: () =>
-        p.select({
-          message: "Your timezone:",
-          options: [
-            ...TIMEZONES,
-            { value: "__custom", label: "Other (type manually)" },
-          ],
-          initialValue: defaults?.timezone ?? "Europe/Warsaw",
-        }),
-      customTz: ({ results }) => {
-        if (results.timezone === "__custom") {
-          return p.text({
-            message: "Timezone (e.g., Asia/Kolkata):",
-            placeholder: "America/New_York",
-          })
-        }
-        return Promise.resolve(undefined)
-      },
       city: () =>
         p.text({
           message: "Your city (for weather/local info):",
@@ -189,10 +196,7 @@ export async function promptOwner(defaults?: Partial<Owner>): Promise<Owner> {
   return {
     name: result.name as string,
     email: result.email as string,
-    timezone:
-      result.timezone === "__custom"
-        ? ((result.customTz ?? "UTC") as string)
-        : (result.timezone as string),
+    timezone,
     city: result.city as string,
     job: result.job as string,
     company: result.company as string,
@@ -382,142 +386,196 @@ export async function promptTelegram(
     ),
   )
 
-  const result = await p.group(
-    {
-      botToken: () =>
-        p.password({
-          message: "Telegram Bot token (from @BotFather):",
-          mask: "*",
-          validate: (v) => (!v ? "Bot token is required" : undefined),
-        }),
-      botName: () =>
-        p.text({
-          message: "Bot display name:",
-          placeholder: "Javis",
-          initialValue: defaults?.botName ?? "",
-        }),
-      userId: () =>
-        p.text({
-          message: "Your Telegram user ID (numeric):",
-          placeholder: "123456789",
-          validate: (v) => (!v ? "User ID is required" : undefined),
-        }),
-      dmPolicy: () =>
-        p.select({
-          message: "DM access policy:",
-          options: [
-            {
-              value: "pairing" as const,
-              label: "Pairing code",
-              hint: "unknown senders get a code, you approve (recommended)",
-            },
-            {
-              value: "allowlist" as const,
-              label: "Allowlist",
-              hint: "only your user ID can message",
-            },
-            {
-              value: "open" as const,
-              label: "Open",
-              hint: "anyone can message (burns API credits!)",
-            },
-          ],
-          initialValue: defaults?.dmPolicy ?? ("pairing" as const),
-        }),
-      groupsEnabled: () =>
-        p.confirm({
-          message: "Enable group chat support?",
-          initialValue: defaults?.groupsEnabled ?? false,
-        }),
-      groupPolicy: ({ results }) => {
-        if (results.groupsEnabled) {
-          return p.select({
-            message: "Group chat policy:",
-            options: [
-              {
-                value: "allowlist" as const,
-                label: "Allowlist",
-                hint: "only approved groups",
-              },
-              {
-                value: "open" as const,
-                label: "Open",
-                hint: "respond in any group when mentioned",
-              },
-            ],
-          })
-        }
-        return Promise.resolve("disabled" as const)
-      },
-      streamMode: () =>
-        p.select({
-          message: "Response streaming mode:",
-          options: [
-            {
-              value: "partial" as const,
-              label: "Partial",
-              hint: "stream chunks as they come (natural feel)",
-            },
-            {
-              value: "full" as const,
-              label: "Full",
-              hint: "send complete response at once",
-            },
-            {
-              value: "off" as const,
-              label: "Off",
-              hint: "no streaming indicators",
-            },
-          ],
-          initialValue: defaults?.streamMode ?? ("partial" as const),
-        }),
-      webhookMode: () =>
-        p.confirm({
-          message: "Use webhook mode? (requires public URL; long-polling otherwise)",
-          initialValue: false,
-        }),
-      webhookUrl: ({ results }) => {
-        if (results.webhookMode) {
-          return p.text({
-            message: "Webhook public URL:",
-            placeholder: "https://your-domain.com/telegram-webhook",
-          })
-        }
-        return Promise.resolve("")
-      },
-      addCommands: () =>
-        p.confirm({
-          message: "Add custom bot commands? (visible in Telegram menu)",
-          initialValue: true,
-        }),
-      commands: ({ results }) => {
-        if (results.addCommands) {
-          return p.text({
-            message:
-              "Commands (format: cmd1:description, cmd2:description):",
-            placeholder:
-              "brief:Get daily briefing, research:Deep research, status:System status",
-            initialValue:
-              "brief:Get daily briefing, research:Deep research, status:System status, help:Show what I can do",
-          })
-        }
-        return Promise.resolve("")
-      },
-    },
-    {
-      onCancel: () => {
-        p.cancel("Setup cancelled.")
-        process.exit(0)
-      },
-    },
-  )
+  const hasToken = await p.confirm({
+    message: "Do you have a Telegram bot token?",
+    initialValue: true,
+  })
 
-  const customCommands = result.commands
-    ? (result.commands as string)
+  if (p.isCancel(hasToken) || !hasToken) {
+    p.log.message(pc.dim("  You can add Telegram later with: oc ask"))
+    return {
+      enabled: false,
+      botToken: "",
+      botName: "",
+      userId: "",
+      dmPolicy: "pairing",
+      groupsEnabled: false,
+      groupPolicy: "disabled",
+      webhookMode: false,
+      webhookUrl: "",
+      streamMode: "partial",
+      customCommands: [],
+    }
+  }
+
+  const botToken = await p.password({
+    message: "Telegram Bot token (from @BotFather):",
+    mask: "*",
+  })
+  if (p.isCancel(botToken)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  const botName = await p.text({
+    message: "Bot display name:",
+    placeholder: "MyBot",
+  })
+  if (p.isCancel(botName)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  const userId = await p.text({
+    message: "Your Telegram user ID (numeric):",
+    placeholder: "123456789",
+  })
+  if (p.isCancel(userId)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  const dmPolicy = await p.select({
+    message: "DM access policy:",
+    options: [
+      {
+        value: "pairing",
+        label: "Pairing code",
+        hint: "unknown senders get a code, you approve (recommended)",
+      },
+      {
+        value: "allowlist",
+        label: "Allowlist",
+        hint: "only your user ID can message",
+      },
+      {
+        value: "open",
+        label: "Open",
+        hint: "anyone can message (burns API credits!)",
+      },
+    ],
+    initialValue: defaults?.dmPolicy ?? "pairing",
+  })
+  if (p.isCancel(dmPolicy)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  const groupsEnabled = await p.confirm({
+    message: "Enable group chat support?",
+    initialValue: defaults?.groupsEnabled ?? false,
+  })
+  if (p.isCancel(groupsEnabled)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  let groupPolicy: TelegramConfig["groupPolicy"] = "disabled"
+  if (groupsEnabled) {
+    const gp = await p.select({
+      message: "Group chat policy:",
+      options: [
+        {
+          value: "allowlist",
+          label: "Allowlist",
+          hint: "only approved groups",
+        },
+        {
+          value: "open",
+          label: "Open",
+          hint: "respond in any group when mentioned",
+        },
+      ],
+      initialValue:
+        defaults?.groupPolicy && defaults.groupPolicy !== "disabled"
+          ? defaults.groupPolicy
+          : "allowlist",
+    })
+    if (p.isCancel(gp)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    groupPolicy = gp as TelegramConfig["groupPolicy"]
+  }
+
+  const streamMode = await p.select({
+    message: "Response streaming mode:",
+    options: [
+      {
+        value: "partial",
+        label: "Partial",
+        hint: "stream chunks as they come (natural feel)",
+      },
+      {
+        value: "full",
+        label: "Full",
+        hint: "send complete response at once",
+      },
+      {
+        value: "off",
+        label: "Off",
+        hint: "no streaming indicators",
+      },
+    ],
+    initialValue: defaults?.streamMode ?? "partial",
+  })
+  if (p.isCancel(streamMode)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  const webhookMode = await p.confirm({
+    message: "Use webhook mode? (requires public URL; long-polling otherwise)",
+    initialValue: defaults?.webhookMode ?? false,
+  })
+  if (p.isCancel(webhookMode)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  let webhookUrl = ""
+  if (webhookMode) {
+    const url = await p.text({
+      message: "Webhook public URL:",
+      placeholder: "https://your-domain.com/telegram-webhook",
+    })
+    if (p.isCancel(url)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    webhookUrl = (url ?? "").trim()
+  }
+
+  const addCommands = await p.confirm({
+    message: "Add custom bot commands? (visible in Telegram menu)",
+    initialValue: true,
+  })
+  if (p.isCancel(addCommands)) {
+    p.cancel("Setup cancelled.")
+    process.exit(0)
+  }
+
+  let commands = ""
+  if (addCommands) {
+    const cmd = await p.text({
+      message: "Commands (format: cmd1:description, cmd2:description):",
+      placeholder: "brief:Get daily briefing, research:Deep research, status:System status",
+      initialValue:
+        "brief:Get daily briefing, research:Deep research, status:System status, help:Show what I can do",
+    })
+    if (p.isCancel(cmd)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    commands = (cmd ?? "").trim()
+  }
+
+  const customCommands = commands
+    ? commands
         .split(",")
-        .map((c: string) => c.trim())
+        .map((c) => c.trim())
         .filter(Boolean)
-        .map((c: string) => {
+        .map((c) => {
           const [command, ...desc] = c.split(":")
           return {
             command: (command ?? "").trim(),
@@ -526,17 +584,34 @@ export async function promptTelegram(
         })
     : []
 
+  if (!botToken || !botName || !userId) {
+    p.log.message(pc.dim("  Telegram not fully configured. You can add it later with: oc ask"))
+    return {
+      enabled: false,
+      botToken: "",
+      botName: "",
+      userId: "",
+      dmPolicy: "pairing",
+      groupsEnabled: false,
+      groupPolicy: "disabled",
+      webhookMode: false,
+      webhookUrl: "",
+      streamMode: "partial",
+      customCommands: [],
+    }
+  }
+
   return {
     enabled: true,
-    botToken: result.botToken,
-    botName: result.botName,
-    userId: result.userId,
-    dmPolicy: result.dmPolicy as TelegramConfig["dmPolicy"],
-    groupsEnabled: result.groupsEnabled,
-    groupPolicy: result.groupPolicy as TelegramConfig["groupPolicy"],
-    webhookMode: result.webhookMode,
-    webhookUrl: result.webhookUrl as string,
-    streamMode: result.streamMode,
+    botToken,
+    botName,
+    userId,
+    dmPolicy: dmPolicy as TelegramConfig["dmPolicy"],
+    groupsEnabled,
+    groupPolicy,
+    webhookMode,
+    webhookUrl,
+    streamMode: streamMode as TelegramConfig["streamMode"],
     customCommands,
   }
 }
@@ -804,7 +879,14 @@ async function promptGmail(config: Partial<SetupConfig>): Promise<GmailConfig> {
     ),
   )
 
-  const result = await p.group(
+  const result = await p.group<{
+    address: string | symbol
+    gcpProjectId: string | symbol
+    clientId: string | symbol
+    clientSecret: string | symbol
+    triageStyle: string | symbol
+    urgentSenders: string | symbol
+  }>(
     {
       address: () =>
         p.text({
@@ -843,15 +925,6 @@ async function promptGmail(config: Partial<SetupConfig>): Promise<GmailConfig> {
             { value: "custom", label: "Custom labels" },
           ],
         }),
-      customLabels: ({ results }) => {
-        if (results.triageStyle === "custom") {
-          return p.text({
-            message: "Label names (comma-separated):",
-            placeholder: "URGENT, RESPOND, READ_LATER, IGNORE",
-          })
-        }
-        return Promise.resolve(undefined)
-      },
       urgentSenders: () =>
         p.text({
           message:
@@ -867,6 +940,19 @@ async function promptGmail(config: Partial<SetupConfig>): Promise<GmailConfig> {
     },
   )
 
+  let customLabels = ""
+  if (result.triageStyle === "custom") {
+    const labels = await p.text({
+      message: "Label names (comma-separated):",
+      placeholder: "URGENT, RESPOND, READ_LATER, IGNORE",
+    })
+    if (p.isCancel(labels)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    customLabels = (labels ?? "").trim()
+  }
+
   const labelMap: Record<string, string[]> = {
     standard: ["URGENT", "TO_RESPOND", "FYI", "NEWSLETTERS"],
     aggressive: [
@@ -879,7 +965,7 @@ async function promptGmail(config: Partial<SetupConfig>): Promise<GmailConfig> {
       "MEETING_INVITE",
     ],
     minimal: ["URGENT", "EVERYTHING_ELSE"],
-    custom: ((result.customLabels ?? "") as string)
+    custom: customLabels
       .split(",")
       .map((s: string) => s.trim())
       .filter(Boolean),
@@ -957,19 +1043,6 @@ async function promptLinear(): Promise<LinearConfig> {
           message: "Linear team keys (comma-separated):",
           placeholder: "ENG, OPS, MARKETING",
         }),
-      defaultTeam: ({ results }) => {
-        const teams = (results.teams as string)
-          .split(",")
-          .map((s: string) => s.trim())
-          .filter(Boolean)
-        if (teams.length > 1) {
-          return p.select({
-            message: "Default team for new issues:",
-            options: teams.map((t: string) => ({ value: t, label: t })),
-          })
-        }
-        return Promise.resolve(teams[0] ?? "ENG")
-      },
     },
     {
       onCancel: () => {
@@ -979,14 +1052,30 @@ async function promptLinear(): Promise<LinearConfig> {
     },
   )
 
+  const teams = (result.teams as string)
+    .split(",")
+    .map((s: string) => s.trim())
+    .filter(Boolean)
+
+  let defaultTeam = teams[0] ?? "ENG"
+  if (teams.length > 1) {
+    const selected = await p.select({
+      message: "Default team for new issues:",
+      options: teams.map((t: string) => ({ value: t, label: t })),
+      initialValue: defaultTeam,
+    })
+    if (p.isCancel(selected)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    defaultTeam = selected
+  }
+
   return {
     enabled: true,
     apiKey: result.apiKey,
-    teams: (result.teams as string)
-      .split(",")
-      .map((s: string) => s.trim())
-      .filter(Boolean),
-    defaultTeam: result.defaultTeam as string,
+    teams,
+    defaultTeam,
   }
 }
 
@@ -1317,7 +1406,13 @@ export async function promptScheduling(
   }
 
   if (jobSelection.includes("custom")) {
-    const customJob = await p.group(
+    const customJob = await p.group<{
+      name: string | symbol
+      scheduleType: ("cron" | "every" | "at") | symbol
+      cronExpr: string | symbol
+      everyMs: number | symbol
+      prompt: string | symbol
+    }>(
       {
         name: () =>
           p.text({
@@ -1340,7 +1435,7 @@ export async function promptScheduling(
               placeholder: "0 9 * * 1-5",
             })
           }
-          return Promise.resolve(undefined)
+          return undefined
         },
         everyMs: ({ results }) => {
           if (results.scheduleType === "every") {
@@ -1355,7 +1450,7 @@ export async function promptScheduling(
               ],
             })
           }
-          return Promise.resolve(undefined)
+          return undefined
         },
         prompt: () =>
           p.text({
@@ -1571,7 +1666,10 @@ export async function promptSecurity(): Promise<SecurityConfig> {
 export async function promptDeployment(): Promise<DeploymentMode> {
   p.log.info(pc.bold("Deployment"))
 
-  const result = await p.group(
+  const result = await p.group<{
+    type: DeploymentMode["type"] | symbol
+    enableCaddy: boolean | symbol
+  }>(
     {
       type: () =>
         p.select({
@@ -1599,15 +1697,6 @@ export async function promptDeployment(): Promise<DeploymentMode> {
           message: "Set up Caddy reverse proxy? (HTTPS with auto-certs)",
           initialValue: false,
         }),
-      domain: ({ results }) => {
-        if (results.enableCaddy) {
-          return p.text({
-            message: "Public domain (must point to this VPS):",
-            placeholder: "openclaw.example.com",
-          })
-        }
-        return Promise.resolve("")
-      },
     },
     {
       onCancel: () => {
@@ -1617,9 +1706,22 @@ export async function promptDeployment(): Promise<DeploymentMode> {
     },
   )
 
+  let domain = ""
+  if (result.enableCaddy) {
+    const d = await p.text({
+      message: "Public domain (must point to this VPS):",
+      placeholder: "openclaw.example.com",
+    })
+    if (p.isCancel(d)) {
+      p.cancel("Setup cancelled.")
+      process.exit(0)
+    }
+    domain = (d ?? "").trim()
+  }
+
   return {
-    type: result.type,
+    type: result.type as DeploymentMode["type"],
     enableCaddy: result.enableCaddy,
-    domain: result.domain as string,
+    domain,
   }
 }

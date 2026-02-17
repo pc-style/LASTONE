@@ -8,6 +8,32 @@ interface DepStatus {
   version: string
 }
 
+function shQuote(s: string): string {
+  // Safe single-quote wrapper for shell args.
+  return `'${s.replace(/'/g, `'\"'\"'`)}'`
+}
+
+async function linkOpenClawBinary(): Promise<void> {
+  // Bun global installs are per-user (~/.bun/bin). We link into /usr/bin so
+  // systemd and other users can run `openclaw` without PATH gymnastics.
+  const { stdout: binDir, exitCode } = await exec("bun pm bin -g", {
+    silent: true,
+  })
+  if (exitCode !== 0 || !binDir.trim()) {
+    throw new Error("Could not determine Bun global bin dir (bun pm bin -g)")
+  }
+
+  const src = `${binDir.trim()}/openclaw`
+  const { exitCode: ok } = await exec(`test -x ${shQuote(src)}`, {
+    silent: true,
+  })
+  if (ok !== 0) {
+    throw new Error(`OpenClaw binary not found at ${src}`)
+  }
+
+  await exec(`ln -sf ${shQuote(src)} /usr/bin/openclaw`)
+}
+
 export async function checkSystemDeps(): Promise<DepStatus[]> {
   const deps: DepStatus[] = []
 
@@ -95,6 +121,12 @@ function getInstallHint(dep: string): string {
 }
 
 async function installDep(dep: string): Promise<void> {
+  if (dep === "openclaw") {
+    const ok = await installOpenClaw()
+    if (!ok) throw new Error("OpenClaw install failed")
+    return
+  }
+
   const commands: Record<string, string> = {
     docker: "curl -fsSL https://get.docker.com | sh && systemctl enable docker && systemctl start docker",
     "docker-compose": "apt-get install -y docker-compose-plugin",
@@ -108,7 +140,6 @@ async function installDep(dep: string): Promise<void> {
     gcloud:
       'echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" > /etc/apt/sources.list.d/google-cloud-sdk.list && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg && apt-get update && apt-get install -y google-cloud-cli',
     curl: "apt-get install -y curl",
-    openclaw: "npm install -g openclaw@latest",
   }
 
   const cmd = commands[dep]
@@ -131,7 +162,19 @@ export async function installOpenClaw(): Promise<boolean> {
     if (!p.isCancel(update) && update) {
       const s = p.spinner()
       s.start("Updating OpenClaw...")
-      await exec("npm install -g openclaw@latest")
+      const { exitCode } = await exec("bun add -g openclaw@latest")
+      if (exitCode !== 0) {
+        s.stop("OpenClaw update failed", 1)
+        p.log.error("Try manually: bun add -g openclaw@latest")
+        return false
+      }
+      try {
+        await linkOpenClawBinary()
+      } catch (e) {
+        s.stop("OpenClaw update failed (link)", 1)
+        p.log.error(String(e))
+        return false
+      }
       s.stop("OpenClaw updated")
     }
     return true
@@ -140,10 +183,18 @@ export async function installOpenClaw(): Promise<boolean> {
   const s = p.spinner()
   s.start("Installing OpenClaw globally...")
 
-  const { exitCode } = await exec("npm install -g openclaw@latest")
+  const { exitCode } = await exec("bun add -g openclaw@latest")
   if (exitCode !== 0) {
     s.stop("OpenClaw installation failed", 1)
-    p.log.error("Try manually: npm install -g --unsafe-perm openclaw@latest")
+    p.log.error("Try manually: bun add -g openclaw@latest")
+    return false
+  }
+
+  try {
+    await linkOpenClawBinary()
+  } catch (e) {
+    s.stop("OpenClaw installation failed (link)", 1)
+    p.log.error(String(e))
     return false
   }
 

@@ -31,17 +31,9 @@ async function main() {
   p.intro(pc.bgCyan(pc.black(" OpenClaw Setup Wizard ")))
 
   // -----------------------------------------------------------------------
-  // Phase 0: Root check
+  // Phase 0: What to do?
   // -----------------------------------------------------------------------
-  if (process.getuid?.() !== 0) {
-    p.log.error("This script must be run as root (sudo).")
-    p.log.message(pc.dim("  Run: sudo bun run src/index.ts"))
-    process.exit(1)
-  }
-
-  // -----------------------------------------------------------------------
-  // Phase 1: What to do?
-  // -----------------------------------------------------------------------
+  const isRoot = process.getuid?.() === 0
   const action = await p.select({
     message: "What would you like to do?",
     options: [
@@ -77,6 +69,14 @@ async function main() {
   if (action === "check") {
     await runHealthCheck()
     process.exit(0)
+  }
+
+  // Everything except health-check requires root, since we write under /home/openclaw
+  // and may install system deps / create users / manage services.
+  if (!isRoot) {
+    p.log.error("This action must be run as root (sudo).")
+    p.log.message(pc.dim("  Run: sudo bun run src/index.ts"))
+    process.exit(1)
   }
 
   // Modify mode -- jump straight to NL config
@@ -392,6 +392,7 @@ async function runHealthCheck(): Promise<void> {
   console.log()
   s.start("Checking OpenClaw...")
   const OC = "/home/openclaw/.openclaw"
+  const gwPort = await getExistingGatewayPort(OC)
 
   const { exitCode: jsonOk } = await exec(
     `python3 -m json.tool ${OC}/openclaw.json > /dev/null 2>&1`,
@@ -402,7 +403,7 @@ async function runHealthCheck(): Promise<void> {
   )
 
   const { exitCode: gwOk } = await exec(
-    "curl -sf http://127.0.0.1:18789/health",
+    `curl -sf http://127.0.0.1:${gwPort}/health`,
     { silent: true },
   )
   console.log(
@@ -422,6 +423,16 @@ async function runHealthCheck(): Promise<void> {
   console.log(`  ${pc.green("*")} ${memCount || "0"} memory chunks`)
 
   s.stop("Health check complete")
+}
+
+async function getExistingGatewayPort(openclawDir: string): Promise<number> {
+  try {
+    const cfg = await Bun.file(`${openclawDir}/openclaw.json`).json()
+    const port = cfg?.gateway?.port
+    return typeof port === "number" && Number.isFinite(port) ? port : 18789
+  } catch {
+    return 18789
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -106,9 +106,10 @@ export async function runNaturalLanguageConfig(
     return
   }
 
-  if (mode === "guided") {
+  const modeId = mode as string
+  if (modeId === "guided") {
     await runGuidedMode(config, homeDir)
-  } else if (mode === "freeform") {
+  } else if (modeId === "freeform") {
     await runFreeformMode(config, homeDir)
   } else {
     await runMixedMode(config, homeDir)
@@ -130,11 +131,12 @@ async function runGuidedMode(config: SetupConfig, homeDir: string): Promise<void
     })
 
     if (p.isCancel(category) || category === "done") break
+    const categoryId = category as string
 
-    const cat = CONFIG_CATEGORIES.find((c) => c.id === category)
+    const cat = CONFIG_CATEGORIES.find((c) => c.id === categoryId)
     if (!cat) continue
 
-    await handleCategory(category, cat, config, OC)
+    await handleCategory(categoryId, cat, config, OC)
   }
 
   p.log.success("Guided configuration session ended.")
@@ -173,24 +175,25 @@ async function handleCategory(
   })
 
   if (p.isCancel(action) || action === "back") return
+  const actionId = action as string
 
-  if (action === "show") {
+  if (actionId === "show") {
     await showCategoryConfig(categoryId, ocDir)
     return
   }
 
-  if (action === "add_cron") {
+  if (actionId === "add_cron") {
     await addCronJob(ocDir)
     return
   }
 
-  if (action === "remove_cron") {
+  if (actionId === "remove_cron") {
     await removeCronJob(ocDir)
     return
   }
 
-  if (action === "enable" || action === "disable") {
-    await toggleIntegration(ocDir, action === "enable")
+  if (actionId === "enable" || actionId === "disable") {
+    await toggleIntegration(ocDir, actionId === "enable")
     return
   }
 
@@ -226,54 +229,54 @@ async function showCategoryConfig(categoryId: string, ocDir: string): Promise<vo
 }
 
 async function addCronJob(ocDir: string): Promise<void> {
-  const result = await p.group({
-    name: () =>
-      p.text({
-        message: "Job name:",
-        placeholder: "My Custom Job",
-      }),
-    schedule: () =>
-      p.select({
-        message: "Schedule:",
-        options: [
-          { value: "0 9 * * *", label: "Daily at 9am" },
-          { value: "0 9 * * 1-5", label: "Weekdays at 9am" },
-          { value: "0 14 * * 1-5", label: "Weekdays at 2pm" },
-          { value: "0 9 * * 5", label: "Weekly on Friday" },
-          { value: "custom", label: "Custom cron expression" },
-        ],
-      }),
-    customCron: ({ results }) => {
-      if (results.schedule === "custom") {
-        return p.text({
-          message: "Cron expression (min hour dom mon dow):",
-          placeholder: "0 9 * * 1-5",
-        })
-      }
-      return Promise.resolve("")
-    },
-    prompt: () =>
-      p.text({
-        message: "What should the agent do?",
-        placeholder: "Check X for updates and summarize",
-      }),
+  const name = await p.text({
+    message: "Job name:",
+    placeholder: "My Custom Job",
   })
+  if (p.isCancel(name) || !name.trim()) {
+    p.log.warn("Cron job requires a name")
+    return
+  }
 
-  if (!result.name || !result.prompt) {
+  const schedule = await p.select({
+    message: "Schedule:",
+    options: [
+      { value: "0 9 * * *", label: "Daily at 9am" },
+      { value: "0 9 * * 1-5", label: "Weekdays at 9am" },
+      { value: "0 14 * * 1-5", label: "Weekdays at 2pm" },
+      { value: "0 9 * * 5", label: "Weekly on Friday" },
+      { value: "custom", label: "Custom cron expression" },
+    ],
+  })
+  if (p.isCancel(schedule)) return
+
+  let cronExpr = schedule as string
+  if (schedule === "custom") {
+    const customCron = await p.text({
+      message: "Cron expression (min hour dom mon dow):",
+      placeholder: "0 9 * * 1-5",
+    })
+    if (p.isCancel(customCron)) return
+    cronExpr = (customCron ?? "").trim()
+  }
+
+  const prompt = await p.text({
+    message: "What should the agent do?",
+    placeholder: "Check X for updates and summarize",
+  })
+  if (p.isCancel(prompt) || !prompt.trim()) {
     p.log.warn("Cron job requires name and prompt")
     return
   }
 
-  const cronExpr = result.schedule === "custom" ? (result.customCron ?? "") : result.schedule
-
   const job = {
     id: crypto.randomUUID(),
-    name: result.name,
+    name,
     enabled: true,
     category: "custom",
     schedule: { kind: "cron", cron: cronExpr, tz: "UTC" },
     payload: {
-      message: result.prompt,
+      message: prompt,
       channel: "telegram",
       to: "",
       sessionTarget: "isolated",
@@ -281,9 +284,11 @@ async function addCronJob(ocDir: string): Promise<void> {
     state: { lastStatus: null, lastRunAtMs: null, nextRunAtMs: null },
   }
 
-  const { stdout } = await exec(`jq '.jobs += [${JSON.stringify(job)}]' ${ocDir}/cron/jobs.json > /tmp/newjobs.json && mv /tmp/newjobs.json ${ocDir}/cron/jobs.json`)
+  await exec(
+    `jq '.jobs += [${JSON.stringify(job)}]' ${ocDir}/cron/jobs.json > /tmp/newjobs.json && mv /tmp/newjobs.json ${ocDir}/cron/jobs.json`,
+  )
 
-  p.log.success(`Added cron job: ${result.name}`)
+  p.log.success(`Added cron job: ${name}`)
 }
 
 async function removeCronJob(ocDir: string): Promise<void> {
@@ -317,7 +322,9 @@ async function removeCronJob(ocDir: string): Promise<void> {
 
   if (p.isCancel(selected)) return
 
-  await exec(`jq '.jobs |= map(select(.id != "${selected}"))' ${ocDir}/cron/jobs.json > /tmp/newjobs.json && mv /tmp/newjobs.json ${ocDir}/cron/jobs.json`)
+  await exec(
+    `jq '.jobs |= map(select(.id != "${selected as string}"))' ${ocDir}/cron/jobs.json > /tmp/newjobs.json && mv /tmp/newjobs.json ${ocDir}/cron/jobs.json`,
+  )
 
   p.log.success("Cron job removed")
 }
@@ -339,12 +346,13 @@ async function toggleIntegration(ocDir: string, enable: boolean): Promise<void> 
 
   if (p.isCancel(integration)) return
 
-  const hookPath = `.hooks.${integration}.enabled`
+  const integ = integration as string
+  const hookPath = `.hooks.${integ}.enabled`
   await exec(
     `jq '${hookPath} = ${enable}' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
   )
 
-  p.log.success(`${enable ? "Enabled" : "Disabled"} ${integration}`)
+  p.log.success(`${enable ? "Enabled" : "Disabled"} ${integ}`)
 }
 
 async function runFreeformMode(config: SetupConfig, homeDir: string): Promise<void> {
@@ -395,7 +403,7 @@ async function runMixedMode(config: SetupConfig, homeDir: string): Promise<void>
       break
     }
 
-    switch (action) {
+    switch (action as string) {
       case "modify": {
         const input = await p.text({
           message: "Describe the change:",
@@ -429,7 +437,7 @@ async function runMixedMode(config: SetupConfig, homeDir: string): Promise<void>
           ],
         })
         if (!p.isCancel(feature)) {
-          await toggleFeature(OC, feature)
+          await toggleFeature(OC, feature as string)
         }
         break
       }
@@ -485,7 +493,7 @@ async function toggleFeature(ocDir: string, feature: string): Promise<void> {
     })
     if (!p.isCancel(mode)) {
       await exec(
-        `jq '.channels.telegram.streamMode = "${mode}"' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
+        `jq '.channels.telegram.streamMode = "${mode as string}"' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
       )
       p.log.success(`Streaming set to ${mode}`)
     }
@@ -499,7 +507,7 @@ async function toggleFeature(ocDir: string, feature: string): Promise<void> {
     })
     if (!p.isCancel(policy)) {
       await exec(
-        `jq '.channels.telegram.groupPolicy = "${policy}"' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
+        `jq '.channels.telegram.groupPolicy = "${policy as string}"' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
       )
       p.log.success(`Group policy set to ${policy}`)
     }
@@ -533,7 +541,10 @@ async function showFullConfig(ocDir: string): Promise<void> {
     agents: ".agents",
   }
 
-  const { stdout } = await exec(`jq '${paths[view]}' ${ocDir}/openclaw.json`, { silent: true })
+  const { stdout } = await exec(
+    `jq '${paths[view as string]}' ${ocDir}/openclaw.json`,
+    { silent: true },
+  )
   console.log(pc.dim(stdout.slice(0, 5000)))
   if (stdout.length > 5000) console.log(pc.dim("... (truncated)"))
 }
@@ -558,7 +569,7 @@ async function editWorkspaceFiles(ocDir: string, config: SetupConfig): Promise<v
     system: `${ocDir}/workspace/system.md`,
   }
 
-  const filePath = files[file]
+  const filePath = files[file as string]
   const fileExists = await Bun.file(filePath).exists()
 
   if (!fileExists) {
@@ -578,13 +589,14 @@ async function editWorkspaceFiles(ocDir: string, config: SetupConfig): Promise<v
   })
 
   if (p.isCancel(action)) return
+  const actionId = action as string
 
-  if (action === "view") {
+  if (actionId === "view") {
     console.log(pc.dim(content.slice(0, 3000)))
     return
   }
 
-  if (action === "replace") {
+  if (actionId === "replace") {
     const newContent = await p.text({
       message: "Paste new content:",
       placeholder: content.slice(0, 100),
@@ -595,7 +607,7 @@ async function editWorkspaceFiles(ocDir: string, config: SetupConfig): Promise<v
     }
   }
 
-  if (action === "edit") {
+  if (actionId === "edit") {
     p.log.message("For complex edits, use: nano " + filePath)
     console.log(pc.dim(content.slice(0, 500)))
   }
@@ -614,9 +626,10 @@ async function manageApiKeys(ocDir: string): Promise<void> {
   })
 
   if (p.isCancel(key)) return
+  const keyId = key as string
 
   const action = await p.select({
-    message: `Manage ${key} key:`,
+    message: `Manage ${keyId} key:`,
     options: [
       { value: "view", label: "View current key", hint: "Show (masked) key" },
       { value: "set", label: "Set new key", hint: "Add or update key" },
@@ -625,6 +638,7 @@ async function manageApiKeys(ocDir: string): Promise<void> {
   })
 
   if (p.isCancel(action)) return
+  const actionId = action as string
 
   const paths: Record<string, string> = {
     anthropic: ".agents.defaults.model.anthropicKey",
@@ -634,37 +648,37 @@ async function manageApiKeys(ocDir: string): Promise<void> {
     linear: ".hooks.linear.apiKey",
   }
 
-  if (action === "view") {
-    const path = paths[key] ?? ""
+  if (actionId === "view") {
+    const path = paths[keyId] ?? ""
     const { stdout } = await exec(
       `jq -r '${path}' ${ocDir}/openclaw.json`,
       { silent: true },
     )
     const trimmed = stdout?.trim() ?? ""
     const masked = trimmed ? `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}` : "(not set)"
-    console.log(`${key}: ${pc.dim(masked)}`)
+    console.log(`${keyId}: ${pc.dim(masked)}`)
     return
   }
 
-  if (action === "clear") {
+  if (actionId === "clear") {
     await exec(
-      `jq '${paths[key]} = ""' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
+      `jq '${paths[keyId]} = ""' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
     )
-    p.log.success(`${key} key removed`)
+    p.log.success(`${keyId} key removed`)
     return
   }
 
   const newKey = await p.password({
-    message: `Enter ${key} API key:`,
+    message: `Enter ${keyId} API key:`,
     mask: "*",
   })
 
   if (p.isCancel(newKey) || !newKey) return
 
   await exec(
-    `jq '${paths[key]} = "${newKey}"' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
+    `jq '${paths[keyId]} = "${newKey}"' ${ocDir}/openclaw.json > /tmp/oc.json && mv /tmp/oc.json ${ocDir}/openclaw.json`,
   )
-  p.log.success(`${key} key updated`)
+  p.log.success(`${keyId} key updated`)
 }
 
 async function askQuestion(config: SetupConfig): Promise<void> {
@@ -1076,13 +1090,14 @@ async function compareConfigVsRunning(ocDir: string, config: SetupConfig): Promi
 
   if (p.isCancel(action) || action === "done") return
 
-  if (action === "restart") {
+  const actionId = action as string
+  if (actionId === "restart") {
     const s = p.spinner()
     s.start("Restarting gateway...")
     await exec("systemctl restart openclaw 2>/dev/null || pkill -f 'openclaw gateway'")
     await Bun.sleep(3000)
     s.stop("Gateway restarted")
-  } else if (action === "reload") {
+  } else if (actionId === "reload") {
     p.log.info("Sending reload signal to gateway...")
     await exec(`curl -sf -X POST http://127.0.0.1:${port}/reload`)
     p.log.success("Config reloaded")

@@ -3,3 +3,5 @@ dist/
 *.tsbuildinfo
 setup-openclaw.sh
 bun.lockb
+package-lock.json
+code-review-report.md
